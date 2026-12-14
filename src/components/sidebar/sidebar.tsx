@@ -17,7 +17,9 @@ const Sidebar: React.FC = () => {
   };
 
   const handleSignOut = () => {
-    localStorage.removeItem("labass_token");
+    localStorage.removeItem("labass_doctor_token");
+    localStorage.removeItem("labass_doctor_userId");
+    localStorage.removeItem("labass_doctor_scheduled");
     router.push("/login");
   };
 

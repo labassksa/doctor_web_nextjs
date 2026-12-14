@@ -6,6 +6,7 @@ import Sidebar from "../components/sidebar/sidebar";
 import { fetchFeedConsultations } from "./_controllers/feedConsultations"; // Adjust the path as needed
 import { acceptConsultation } from "./_controllers/doctorAcceptConsultation"; // Add the controller for accepting consultations
 import { useRouter } from "next/navigation"; // Import useRouter for client-side navigation
+import { fetchBookingProfile } from "./appointments/_controllers/appointments";
 
 const ITEMS_PER_PAGE = 50;
 
@@ -29,6 +30,13 @@ const FeedPage = () => {
     const fetchData = async () => {
       setLoading(true);
       try {
+        // Doctors who take scheduled consultations (a booking profile exists) work from
+        // their appointments, not the shared feed.
+        const profile = await fetchBookingProfile();
+        if (profile.scheduled) {
+          router.replace("/appointments");
+          return;
+        }
         const result = await fetchFeedConsultations(1, ITEMS_PER_PAGE);
         setConsultations(result.data);
         setHasMore(result.page < Math.ceil(result.total / result.limit));
