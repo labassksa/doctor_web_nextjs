@@ -1,6 +1,8 @@
 "use client";
 import React, { useState, useEffect, useRef } from "react";
-import { useRouter, useParams } from "next/navigation";
+import { useRouter, useParams, useSearchParams } from "next/navigation";
+import LabOrdersPanel from "../_components/LabOrdersPanel";
+import { isB2cConsultation } from "@/utils/labDraft";
 import ChatMainContents from "../../chat/_components/chatMainContent";
 import StickyMessageInput from "../../chat/_components/chatInputarea";
 import useSocket from "../../../socket.io/socket.io.initialization";
@@ -24,6 +26,19 @@ interface Message {
   recordedTime?: number;
 }
 
+const formatSurveyAnswer = (a: any): string => {
+  if (a === null || a === undefined) return "";
+  if (Array.isArray(a)) return a.map(formatSurveyAnswer).filter(Boolean).join(", ");
+  if (typeof a === "object") {
+    try {
+      return JSON.stringify(a);
+    } catch {
+      return "";
+    }
+  }
+  return String(a);
+};
+
 const ChatPage: React.FC = () => {
   const [status, setStatus] = useState("");
   const [doctorInfo, setDoctorInfo] = useState<any>(null);
@@ -42,9 +57,13 @@ const ChatPage: React.FC = () => {
   const [showObesitySurvey, setShowObesitySurvey] = useState(false);
   const [showVitaminsSurvey, setShowVitaminsSurvey] = useState(false);
   const [showSubscription, setShowSubscription] = useState(false);
+  const [showLabTests, setShowLabTests] = useState(false);
+  const [showWomensHealth, setShowWomensHealth] = useState(false);
+  const labsDeepLinkHandled = useRef(false);
 
   const router = useRouter();
   const params = useParams();
+  const searchParams = useSearchParams();
   const messageEndRef = useRef<HTMLDivElement>(null);
   const consultationId = params.consultationId;
   const websocketURL = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "";
@@ -89,6 +108,13 @@ const ChatPage: React.FC = () => {
 
     fetchConsultation();
   }, [consultationId]);
+
+  useEffect(() => {
+    if (consultationInfo && !labsDeepLinkHandled.current && searchParams?.get("labs") === "1") {
+      labsDeepLinkHandled.current = true;
+      setShowLabTests(true);
+    }
+  }, [consultationInfo, searchParams]);
 
   useEffect(() => {
     // Only check authentication after we've attempted to load from localStorage
@@ -421,6 +447,22 @@ const ChatPage: React.FC = () => {
                     {consultationInfo.subscription.surveys[0].type
                       ? `${consultationInfo.subscription.surveys[0].type.charAt(0).toUpperCase()}${consultationInfo.subscription.surveys[0].type.slice(1)} Survey`
                       : "Survey"}
+                  </button>
+                )}
+                {(isB2cConsultation(consultationInfo) || consultationInfo.labTestPDFUrls?.length > 0) && (
+                  <button
+                    onClick={() => setShowLabTests(true)}
+                    className="bg-teal-500 hover:bg-teal-600 text-white text-xs py-2 px-4 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-500 focus:ring-offset-2 relative z-10"
+                  >
+                    Lab Tests
+                  </button>
+                )}
+                {consultationInfo.womensHealthSurvey?.survey?.length > 0 && (
+                  <button
+                    onClick={() => setShowWomensHealth(true)}
+                    className="bg-pink-500 hover:bg-pink-600 text-white text-xs py-2 px-4 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 relative z-10"
+                  >
+                    Women&apos;s Health Intake ({consultationInfo.womensHealthSurvey.survey.length})
                   </button>
                 )}
                 {consultationInfo.subscription && consultationInfo.subscription.organization === null && (
@@ -775,6 +817,82 @@ const ChatPage: React.FC = () => {
             <div className="p-4 border-t border-gray-200">
               <button
                 onClick={() => setShowVitaminsSurvey(false)}
+                className="w-full bg-gray-500 hover:bg-gray-600 text-white py-2 px-4 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Lab Tests Modal */}
+      {showLabTests && consultationInfo && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-50 p-4">
+          <div className="bg-white rounded-lg shadow-lg w-full max-w-3xl max-h-[90vh] overflow-hidden">
+            <div className="flex justify-between items-center p-4 border-b border-gray-200">
+              <h2 className="text-lg font-semibold text-gray-900">
+                Lab Tests - {consultationInfo.patient?.user?.firstName} {consultationInfo.patient?.user?.lastName}
+              </h2>
+              <button
+                onClick={() => setShowLabTests(false)}
+                className="text-gray-500 hover:text-gray-700 focus:outline-none"
+              >
+                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto max-h-[70vh]">
+              <LabOrdersPanel
+                consultationId={Number(consultationId)}
+                legacyPdfUrls={consultationInfo.labTestPDFUrls}
+              />
+            </div>
+            <div className="p-4 border-t border-gray-200">
+              <button
+                onClick={() => setShowLabTests(false)}
+                className="w-full bg-gray-500 hover:bg-gray-600 text-white py-2 px-4 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Women's Health Intake Modal */}
+      {showWomensHealth && consultationInfo?.womensHealthSurvey?.survey && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-50 p-4">
+          <div className="bg-white rounded-lg shadow-lg w-full max-w-3xl max-h-[90vh] overflow-hidden">
+            <div className="flex justify-between items-center p-4 border-b border-gray-200">
+              <h2 className="text-lg font-semibold text-gray-900">
+                Women&apos;s Health Intake - {consultationInfo.patient?.user?.firstName} {consultationInfo.patient?.user?.lastName}
+              </h2>
+              <button
+                onClick={() => setShowWomensHealth(false)}
+                className="text-gray-500 hover:text-gray-700 focus:outline-none"
+              >
+                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto max-h-[70vh]">
+              <div className="space-y-3">
+                {consultationInfo.womensHealthSurvey.survey.map((item: any, index: number) => (
+                  <div key={index} className="border border-gray-200 rounded-lg p-4 bg-gray-50">
+                    <p className="text-sm font-medium text-gray-700 mb-2">{item.question}</p>
+                    <p className="text-sm text-gray-900 bg-white p-3 rounded border border-gray-100">
+                      {formatSurveyAnswer(item.answer) || "No answer provided"}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="p-4 border-t border-gray-200">
+              <button
+                onClick={() => setShowWomensHealth(false)}
                 className="w-full bg-gray-500 hover:bg-gray-600 text-white py-2 px-4 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2"
               >
                 Close
