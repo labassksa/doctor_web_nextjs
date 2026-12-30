@@ -21,10 +21,15 @@ interface LabOrderSectionProps {
   labs: LabSummary[];
   panels: LabPanel[];
   loading: boolean;
+  preloading?: boolean;
+  preloadedUnpriced?: boolean;
+  preloadedCount?: number;
   error: string | null;
   search: (labId: number, q: string) => Promise<LabTest[]>;
   onRetry?: () => void;
 }
+
+const HOME_COLLECTION_FEE = 100;
 
 const LabOrderSection: React.FC<LabOrderSectionProps> = ({
   draft,
@@ -32,6 +37,9 @@ const LabOrderSection: React.FC<LabOrderSectionProps> = ({
   labs,
   panels,
   loading,
+  preloading = false,
+  preloadedUnpriced = false,
+  preloadedCount = 0,
   error,
   search,
   onRetry,
@@ -107,14 +115,22 @@ const LabOrderSection: React.FC<LabOrderSectionProps> = ({
             {lab.city ? `${lab.name} · ${lab.city}` : lab.name}
           </button>
         ))}
-        {labs.length === 0 && <p className="text-sm text-gray-500">No labs available.</p>}
+        {labs.length === 0 && (
+          <p className="text-sm text-gray-500">{preloading ? "Loading lab tests…" : "No labs available."}</p>
+        )}
       </div>
+
+      {preloadedUnpriced && !draft.lab && (
+        <p className="mt-2 text-sm text-gray-600">
+          Current order: {preloadedCount} tests, no lab chosen. Choosing a lab will replace it.
+        </p>
+      )}
 
       {error && !draft.lab && (
         <div className="mt-3 flex items-center gap-3">
           <p className="text-sm text-red-600">{error}</p>
           {onRetry && (
-            <button type="button" onClick={onRetry} className="px-3 py-1 rounded border text-sm">
+            <button type="button" onClick={onRetry} disabled={preloading} className="px-3 py-1 rounded border text-sm">
               Retry
             </button>
           )}
@@ -233,7 +249,10 @@ const LabOrderSection: React.FC<LabOrderSectionProps> = ({
             </label>
           )}
 
-          <p className="text-sm font-semibold">Total: {total} SAR</p>
+          <p className="text-sm font-semibold">Tests total: {total} SAR</p>
+          {draft.homeCollection && (
+            <p className="text-sm font-semibold">Home collection: +{HOME_COLLECTION_FEE} SAR</p>
+          )}
         </div>
       )}
     </div>

@@ -36,6 +36,10 @@ import {
 const LOCKED_NOT_KNOWN_MESSAGE =
   "The prescription was issued. The lab order was already paid or sent, so its tests were not changed.";
 
+const CONSULTATION_TIMEOUT_MS = 10000;
+
+const HOME_COLLECTION_FEE = 100;
+
 const PrescriptionPage: React.FC = () => {
   const { consultationId } = useParams();
   const [openModal, setOpenModal] = useState<string | null>(null);
@@ -59,6 +63,7 @@ const PrescriptionPage: React.FC = () => {
   const [labs, setLabs] = useState<LabSummary[]>([]);
   const [draft, setDraftState] = useState<LabDraft>(emptyDraft());
   const [preloaded, setPreloaded] = useState<LabDraft | null>(null);
+  const [unpricedCount, setUnpricedCount] = useState(0);
   const [panels, setPanels] = useState<LabPanel[]>([]);
   const [panelsLoading, setPanelsLoading] = useState(false);
   const [labError, setLabError] = useState<string | null>(null);
@@ -95,12 +100,23 @@ const PrescriptionPage: React.FC = () => {
   );
 
   const programRef = useRef<string | null>(null);
+  const preloadGen = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Loads labs + the newest live order, sets preloaded/draft and panels. Throws on failure.
   const preloadLabs = useCallback(
     async (prog: string | null) => {
       const id = Number(consultationId);
+      const gen = ++preloadGen.current;
       const [labList, orders] = await Promise.all([getLabs(), getConsultationLabOrders(id)]);
+      // Only the latest preload may apply state (and never after unmount).
+      if (gen !== preloadGen.current || !mountedRef.current) return;
       const order = orders.find((o) => o.status !== "cancelled");
       let pre: LabDraft | null = null;
       if (order) {
@@ -119,6 +135,7 @@ const PrescriptionPage: React.FC = () => {
       setLabError(null);
       setLabs(labList);
       setPreloaded(pre);
+      setUnpricedCount(order ? order.items.filter((i) => !i.isService).length : 0);
       setDraft(initial);
       setPanels([]);
       if (initial.lab) await loadPanels(initial.lab, prog, initial.panelIds);
@@ -128,6 +145,7 @@ const PrescriptionPage: React.FC = () => {
   );
 
   const retryPreload = async () => {
+    if (refreshing) return;
     setRefreshing(true);
     try {
       await preloadLabs(programRef.current);
@@ -143,10 +161,19 @@ const PrescriptionPage: React.FC = () => {
     const id = Number(consultationId);
     (async () => {
       let consultation: any = null;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        consultation = await getConsultationById(id);
+        // Race against a timer; a late response after the timeout is ignored.
+        consultation = await Promise.race([
+          getConsultationById(id),
+          new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), CONSULTATION_TIMEOUT_MS);
+          }),
+        ]);
       } catch {
         consultation = null;
+      } finally {
+        if (timer) clearTimeout(timer);
       }
       if (cancelled) return;
       if (!consultation || consultation.error || !isB2cConsultation(consultation)) {
@@ -157,11 +184,14 @@ const PrescriptionPage: React.FC = () => {
       programRef.current = prog;
       setProgram(prog);
       setLabMode("b2c");
+      setRefreshing(true);
       try {
         await preloadLabs(prog);
       } catch {
         if (cancelled) return;
         setLabError("Could not load labs.");
+      } finally {
+        if (!cancelled) setRefreshing(false);
       }
     })();
     return () => {
@@ -183,27 +213,28 @@ const PrescriptionPage: React.FC = () => {
   const b2c = labMode === "b2c";
   const sendDecision = labSendDecision({ b2c, draft, preloaded });
 
-  const labSummary: string[] | undefined = !b2c
-    ? undefined
-    : draft.locked
-    ? ["Lab order: already sent, unchanged"]
-    : sendDecision.send && sendDecision.notice === "cancel"
-    ? ["The current lab order will be cancelled."]
-    : sendDecision.send
-    ? [
+  const buildLabSummary = (): string[] | undefined => {
+    if (!b2c) return undefined;
+    if (draft.locked) return ["Lab order: already sent, unchanged"];
+    if (sendDecision.send && sendDecision.notice === "cancel") {
+      return ["The current lab order will be cancelled."];
+    }
+    if (sendDecision.send) {
+      return [
         draft.lab ? `Lab: ${draft.lab.name}` : "",
         ...panels.filter((p) => draft.panelIds.includes(p.id)).map((p) => `Package: ${p.nameAr || p.name}`),
         ...draft.singles
           .filter((t) => singleIdsToSend(draft, panels).includes(t.labTestId))
           .map((t) => `Test: ${t.testName}`),
         ...(draft.homeCollection ? ["Home collection"] : []),
-        `Total: ${draftTotal(draft, panels)} SAR`,
-        ...(sendDecision.notice === "cancel" ? ["The current lab order will be cancelled."] : []),
+        `Tests total: ${draftTotal(draft, panels)} SAR`,
+        ...(draft.homeCollection ? [`Home collection: +${HOME_COLLECTION_FEE} SAR`] : []),
         ...(sendDecision.notice === "replace" ? ["The current lab order will be replaced."] : []),
-      ].filter(Boolean)
-    : preloaded
-    ? ["Lab order: unchanged"]
-    : [];
+      ].filter(Boolean);
+    }
+    return preloaded ? ["Lab order: unchanged"] : [];
+  };
+  const labSummary = buildLabSummary();
 
   const closeAllModals = () => setOpenModal(null);
 
@@ -457,6 +488,9 @@ const PrescriptionPage: React.FC = () => {
           labs={labs}
           panels={panels}
           loading={panelsLoading}
+          preloading={refreshing}
+          preloadedUnpriced={!!preloaded && preloaded.lab === null}
+          preloadedCount={unpricedCount}
           error={labError}
           search={searchLabCatalog}
           onRetry={retryPreload}

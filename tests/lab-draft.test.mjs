@@ -89,3 +89,47 @@ test("send decision", () => {
   const lockedPre = { ...pre, locked: true, lockedReason: "x" };
   assert.deepEqual(labSendDecision({ b2c: true, draft: lockedPre, preloaded: lockedPre }), { send: false, notice: null });
 });
+
+test("locked draft: mutators return the same draft", () => {
+  const locked = { ...togglePanel(withLab(emptyDraft(), raidx), 3), locked: true, lockedReason: "x" };
+  assert.equal(withLab(locked, { id: 99, name: "O", hasHomeCollection: false }), locked);
+  assert.equal(togglePanel(locked, 4), locked);
+  assert.equal(addSingle(locked, t(1, 1)), locked);
+  assert.equal(removeSingle(locked, 1), locked);
+  assert.equal(withHomeCollection(locked, true), locked);
+});
+
+test("mutators do not mutate their input", () => {
+  const base = addSingle(togglePanel(withLab(emptyDraft(), raidx), 3), t(1, 1));
+  const snapshot = JSON.parse(JSON.stringify(base));
+  withLab(base, { id: 99, name: "O", hasHomeCollection: false });
+  togglePanel(base, 4);
+  togglePanel(base, 3);
+  addSingle(base, t(2, 2));
+  removeSingle(base, 1);
+  withHomeCollection(base, true);
+  assert.deepEqual(base, snapshot);
+});
+
+test("draftFromOrder skips items with a null labTestId", () => {
+  const d = draftFromOrder({
+    id: 1, status: "awaiting_payment", labId: 12, homeCollection: false,
+    items: [
+      { labTestId: null, testName: "Orphan", price: 5, isService: false, panelId: null },
+      { labTestId: 60, testName: "TSH", price: 39, isService: false, panelId: null },
+    ],
+  }, raidx);
+  assert.deepEqual(d.singles.map((s) => s.labTestId), [60]);
+});
+
+test("send decision: replace from an unpriced preload", () => {
+  const unpriced = draftFromOrder({ id: 2, status: "awaiting_payment", labId: null, homeCollection: false, items: [{ labTestId: 60, testName: "TSH", price: 39, isService: false, panelId: null }] }, null);
+  assert.equal(unpriced.lab, null);
+  const picked = togglePanel(withLab(emptyDraft(), raidx), 3);
+  // preloaded.lab is null, so the lab-id comparison counts as a change.
+  assert.deepEqual(labSendDecision({ b2c: true, draft: picked, preloaded: unpriced }), { send: true, notice: "replace" });
+});
+
+test("send decision: lab chosen, nothing preloaded, empty draft does not send", () => {
+  assert.deepEqual(labSendDecision({ b2c: true, draft: withLab(emptyDraft(), raidx), preloaded: null }), { send: false, notice: null });
+});
