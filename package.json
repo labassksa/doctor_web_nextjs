@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "test:video-call": "node --test tests/video-call.test.mjs",
+    "test:lab-draft": "node --test tests/lab-draft.test.mjs",
     "docker-compose:dev": "docker-compose up --build",
     "docke-compose:prod": "docker-compose -f docker-compose.prod.yml up --build"
   },
