@@ -10,7 +10,8 @@ interface ConfirmationModalProps {
   selectedDrugs: any[];
   selectedAllergies: any[];
   selectedDiagnosis: any[];
-  selectedLabTests: LabTestHit[]
+  selectedLabTests: LabTestHit[];
+  labSummary?: string[];
 }
 
 const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
@@ -21,6 +22,7 @@ const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
   selectedAllergies,
   selectedDiagnosis,
   selectedLabTests,
+  labSummary,
 }) => {
   if (!isOpen) return null;
 
@@ -74,7 +76,15 @@ const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
           )}
 
           <h3 className="text-sm font-semibold mb-2 m-2">Selected Lab Tests</h3>
-          {selectedLabTests.length > 0 ? (
+          {labSummary ? (
+            <ul className="list-none m-2">
+              {labSummary.map((line, index) => (
+                <li key={index} className="text-xs mb-2">
+                  {line}
+                </li>
+              ))}
+            </ul>
+          ) : selectedLabTests.length > 0 ? (
             <ol className="list-decimal list-inside m-2">
               {selectedLabTests.map((labTest, index) => (
                 <li key={index} className="text-xs mb-2">

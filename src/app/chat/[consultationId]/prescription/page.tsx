@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import TabComponent from "../../_presc-components/tabs";
 import Title from "../../_presc-components/title";
@@ -17,6 +17,24 @@ import { issueOrUpdatePrescription } from "./_controllers/issueOrUpdatePrescript
 import ConfirmationModal from "../../_presc-components/confirmationModal";
 import MessageModal from "./_components/messageModal";
 import { LabTestHit } from "@/utils/types/labTestHit";
+import LabOrderSection from "./_components/LabOrderSection";
+import { getConsultationById } from "../../_controller/getConsultationById";
+import { getLabCatalog, getLabPanels, getLabs, getConsultationLabOrders } from "./_controllers/labs";
+import {
+  LabDraft,
+  LabPanel,
+  LabSummary,
+  draftFromOrder,
+  draftTotal,
+  emptyDraft,
+  isB2cConsultation,
+  labSendDecision,
+  programOf,
+  singleIdsToSend,
+} from "@/utils/labDraft";
+
+const LOCKED_NOT_KNOWN_MESSAGE =
+  "The prescription was issued. The lab order was already paid or sent, so its tests were not changed.";
 
 const PrescriptionPage: React.FC = () => {
   const { consultationId } = useParams();
@@ -34,6 +52,131 @@ const PrescriptionPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
+
+  // Lab picker state (women's / sexual health B2C consultations only).
+  const [labMode, setLabMode] = useState<"loading" | "legacy" | "b2c">("loading");
+  const [program, setProgram] = useState<string | null>(null);
+  const [labs, setLabs] = useState<LabSummary[]>([]);
+  const [draft, setDraftState] = useState<LabDraft>(emptyDraft());
+  const [preloaded, setPreloaded] = useState<LabDraft | null>(null);
+  const [panels, setPanels] = useState<LabPanel[]>([]);
+  const [panelsLoading, setPanelsLoading] = useState(false);
+  const [labError, setLabError] = useState<string | null>(null);
+  const draftRef = useRef<LabDraft>(draft);
+
+  const setDraft = useCallback((d: LabDraft) => {
+    draftRef.current = d;
+    setDraftState(d);
+  }, []);
+
+  const loadPanels = useCallback(
+    async (lab: LabSummary, prog: string | null, requiredIds: number[]) => {
+      setPanelsLoading(true);
+      setLabError(null);
+      try {
+        let result = await getLabPanels(lab.id, prog);
+        if (requiredIds.some((id) => !result.some((p) => p.id === id))) {
+          result = await getLabPanels(lab.id, null);
+        }
+        // Stale-response guard: only apply if the lab is still the selected one.
+        if (draftRef.current.lab?.id !== lab.id) return;
+        setPanels(result);
+      } catch {
+        if (draftRef.current.lab?.id !== lab.id) return;
+        setPanels([]);
+        setLabError("Could not load this lab's packages.");
+      } finally {
+        if (draftRef.current.lab?.id === lab.id) setPanelsLoading(false);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    const id = Number(consultationId);
+    (async () => {
+      let consultation: any = null;
+      try {
+        consultation = await getConsultationById(id);
+      } catch {
+        consultation = null;
+      }
+      if (cancelled) return;
+      if (!consultation || consultation.error || !isB2cConsultation(consultation)) {
+        setLabMode("legacy");
+        return;
+      }
+      const prog = programOf(consultation);
+      try {
+        const [labList, orders] = await Promise.all([getLabs(), getConsultationLabOrders(id)]);
+        if (cancelled) return;
+        const order = orders.find((o) => o.status !== "cancelled");
+        let pre: LabDraft | null = null;
+        if (order) {
+          const lab: LabSummary | null =
+            order.labId === null
+              ? null
+              : labList.find((l) => l.id === order.labId) ?? {
+                  id: order.labId,
+                  name: order.labName ?? "Lab",
+                  city: order.labCity ?? null,
+                  hasHomeCollection: false,
+                };
+          pre = draftFromOrder(order, lab);
+        }
+        const initial = pre ?? emptyDraft();
+        setProgram(prog);
+        setLabs(labList);
+        setPreloaded(pre);
+        setDraft(initial);
+        setLabMode("b2c");
+        if (initial.lab) loadPanels(initial.lab, prog, initial.panelIds);
+      } catch (e) {
+        if (cancelled) return;
+        setProgram(prog);
+        setLabError("Could not load labs.");
+        setLabMode("b2c");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [consultationId, loadPanels, setDraft]);
+
+  const handleLabDraftChange = (next: LabDraft) => {
+    const labChanged = next.lab?.id !== draftRef.current.lab?.id;
+    setDraft(next);
+    if (labChanged && next.lab) {
+      setPanels([]);
+      loadPanels(next.lab, program, []);
+    }
+  };
+
+  const searchLabCatalog = useCallback((labId: number, q: string) => getLabCatalog(labId, q), []);
+
+  const b2c = labMode === "b2c";
+  const sendDecision = labSendDecision({ b2c, draft, preloaded });
+
+  const labSummary: string[] | undefined = !b2c
+    ? undefined
+    : draft.locked
+    ? ["Lab order: already sent, unchanged"]
+    : sendDecision.send
+    ? [
+        draft.lab ? `Lab: ${draft.lab.name}` : "",
+        ...panels.filter((p) => draft.panelIds.includes(p.id)).map((p) => `Package: ${p.nameAr || p.name}`),
+        ...draft.singles
+          .filter((t) => singleIdsToSend(draft, panels).includes(t.labTestId))
+          .map((t) => `Test: ${t.testName}`),
+        ...(draft.homeCollection ? ["Home collection"] : []),
+        `Total: ${draftTotal(draft, panels)} SAR`,
+        ...(sendDecision.notice === "cancel" ? ["The current lab order will be cancelled."] : []),
+        ...(sendDecision.notice === "replace" ? ["The current lab order will be replaced."] : []),
+      ].filter(Boolean)
+    : preloaded
+    ? ["Lab order: unchanged"]
+    : [];
 
   const closeAllModals = () => setOpenModal(null);
 
@@ -71,6 +214,7 @@ const PrescriptionPage: React.FC = () => {
     );
     const allergies = selectedAllergies.map((allergy) => allergy["Trade Name"]);
     const labTestsIds = selectedLabTests.map((labTest)=> labTest.id);
+    const decision = labSendDecision({ b2c, draft, preloaded });
     // Start loading
     setIsLoading(true);
     // Clear previous messages
@@ -78,20 +222,50 @@ const PrescriptionPage: React.FC = () => {
     setErrorMessage("");
 
     try {
-      const result = await issueOrUpdatePrescription(
-        Number(consultationId),
-        drugs,
-        diagnoses,
-        allergies,
-        labTestsIds
-      );
+      const result = !b2c
+        ? await issueOrUpdatePrescription(
+            Number(consultationId),
+            drugs,
+            diagnoses,
+            allergies,
+            labTestsIds
+          )
+        : decision.send && draft.lab
+        ? await issueOrUpdatePrescription(
+            Number(consultationId),
+            drugs,
+            diagnoses,
+            allergies,
+            singleIdsToSend(draft, panels),
+            {
+              labId: draft.lab.id,
+              labPanelIds: draft.panelIds,
+              homeCollection: draft.homeCollection,
+            }
+          )
+        : await issueOrUpdatePrescription(
+            Number(consultationId),
+            drugs,
+            diagnoses,
+            allergies,
+            null,
+            null
+          );
       console.log("Prescription result:", result);
       // Set success message
-      setSuccessMessage("The prescription is issued and sent to the patient");
-    } catch (error) {
+      if (b2c && result?.labOrderLocked === true && !draft.locked) {
+        setSuccessMessage(LOCKED_NOT_KNOWN_MESSAGE);
+      } else {
+        setSuccessMessage("The prescription is issued and sent to the patient");
+      }
+    } catch (error: any) {
       console.error("Error issuing prescription:", error);
       // Set error message
-      setErrorMessage(`Error issuing/updating the prescription: ${error}`);
+      setErrorMessage(
+        b2c
+          ? error?.message ?? String(error)
+          : `Error issuing/updating the prescription: ${error}`
+      );
     } finally {
       // Stop loading
       setIsLoading(false);
@@ -156,6 +330,16 @@ const PrescriptionPage: React.FC = () => {
 
   // Open the confirmation modal
   const handleOpenConfirmationModal = () => {
+    if (labMode === "loading") return;
+    const nothingElse =
+      selectedDrugs.length === 0 &&
+      selectedDiagnosis.length === 0 &&
+      selectedAllergies.length === 0;
+    const noLab = b2c ? !sendDecision.send : selectedLabTests.length === 0;
+    if (nothingElse && noLab) {
+      setErrorMessage("Add at least one item.");
+      return;
+    }
     setConfirmationModalOpen(true);
   };
 
@@ -216,6 +400,22 @@ const PrescriptionPage: React.FC = () => {
         </div>
       ))}
 
+      {labMode === "loading" && (
+        <p className="mt-6 text-sm text-gray-500">Loading lab tests…</p>
+      )}
+      {b2c && (
+        <LabOrderSection
+          draft={draft}
+          onChange={handleLabDraftChange}
+          labs={labs}
+          panels={panels}
+          loading={panelsLoading}
+          error={labError}
+          search={searchLabCatalog}
+        />
+      )}
+      {labMode === "legacy" && (
+        <>
       {/* Lab Tests Section */}
       <ActionButton label="Lab Tests" onClick={() => setOpenModal("labTests")} />
       {selectedLabTests.map((labTest, index) => (
@@ -245,8 +445,13 @@ const PrescriptionPage: React.FC = () => {
           indexName="lab-tests"
         />
       </Modal>
+        </>
+      )}
 
-      <IssuePrescriptionButton onClick={handleOpenConfirmationModal} />
+      <IssuePrescriptionButton
+        onClick={handleOpenConfirmationModal}
+        disabled={labMode === "loading"}
+      />
 
       {/* New Confirmation Modal */}
       <ConfirmationModal
@@ -257,6 +462,7 @@ const PrescriptionPage: React.FC = () => {
         selectedAllergies={selectedAllergies}
         selectedDiagnosis={selectedDiagnosis}
         selectedLabTests={selectedLabTests}
+        labSummary={labSummary}
       />
 
       {/* Modals */}
