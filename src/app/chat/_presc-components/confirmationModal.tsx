@@ -76,7 +76,7 @@ const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
           )}
 
           <h3 className="text-sm font-semibold mb-2 m-2">Selected Lab Tests</h3>
-          {labSummary ? (
+          {labSummary && labSummary.length > 0 ? (
             <ul className="list-none m-2">
               {labSummary.map((line, index) => (
                 <li key={index} className="text-xs mb-2">
@@ -84,7 +84,7 @@ const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
                 </li>
               ))}
             </ul>
-          ) : selectedLabTests.length > 0 ? (
+          ) : !labSummary && selectedLabTests.length > 0 ? (
             <ol className="list-decimal list-inside m-2">
               {selectedLabTests.map((labTest, index) => (
                 <li key={index} className="text-xs mb-2">

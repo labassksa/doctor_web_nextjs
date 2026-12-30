@@ -62,6 +62,8 @@ const PrescriptionPage: React.FC = () => {
   const [panels, setPanels] = useState<LabPanel[]>([]);
   const [panelsLoading, setPanelsLoading] = useState(false);
   const [labError, setLabError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshNote, setRefreshNote] = useState<string | null>(null);
   const draftRef = useRef<LabDraft>(draft);
 
   const setDraft = useCallback((d: LabDraft) => {
@@ -92,6 +94,50 @@ const PrescriptionPage: React.FC = () => {
     []
   );
 
+  const programRef = useRef<string | null>(null);
+
+  // Loads labs + the newest live order, sets preloaded/draft and panels. Throws on failure.
+  const preloadLabs = useCallback(
+    async (prog: string | null) => {
+      const id = Number(consultationId);
+      const [labList, orders] = await Promise.all([getLabs(), getConsultationLabOrders(id)]);
+      const order = orders.find((o) => o.status !== "cancelled");
+      let pre: LabDraft | null = null;
+      if (order) {
+        const lab: LabSummary | null =
+          order.labId === null
+            ? null
+            : labList.find((l) => l.id === order.labId) ?? {
+                id: order.labId,
+                name: order.labName ?? "Lab",
+                city: order.labCity ?? null,
+                hasHomeCollection: false,
+              };
+        pre = draftFromOrder(order, lab);
+      }
+      const initial = pre ?? emptyDraft();
+      setLabError(null);
+      setLabs(labList);
+      setPreloaded(pre);
+      setDraft(initial);
+      setPanels([]);
+      if (initial.lab) await loadPanels(initial.lab, prog, initial.panelIds);
+      else setPanelsLoading(false);
+    },
+    [consultationId, loadPanels, setDraft]
+  );
+
+  const retryPreload = async () => {
+    setRefreshing(true);
+    try {
+      await preloadLabs(programRef.current);
+    } catch {
+      setLabError("Could not load labs.");
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
     const id = Number(consultationId);
@@ -108,41 +154,20 @@ const PrescriptionPage: React.FC = () => {
         return;
       }
       const prog = programOf(consultation);
+      programRef.current = prog;
+      setProgram(prog);
+      setLabMode("b2c");
       try {
-        const [labList, orders] = await Promise.all([getLabs(), getConsultationLabOrders(id)]);
+        await preloadLabs(prog);
+      } catch {
         if (cancelled) return;
-        const order = orders.find((o) => o.status !== "cancelled");
-        let pre: LabDraft | null = null;
-        if (order) {
-          const lab: LabSummary | null =
-            order.labId === null
-              ? null
-              : labList.find((l) => l.id === order.labId) ?? {
-                  id: order.labId,
-                  name: order.labName ?? "Lab",
-                  city: order.labCity ?? null,
-                  hasHomeCollection: false,
-                };
-          pre = draftFromOrder(order, lab);
-        }
-        const initial = pre ?? emptyDraft();
-        setProgram(prog);
-        setLabs(labList);
-        setPreloaded(pre);
-        setDraft(initial);
-        setLabMode("b2c");
-        if (initial.lab) loadPanels(initial.lab, prog, initial.panelIds);
-      } catch (e) {
-        if (cancelled) return;
-        setProgram(prog);
         setLabError("Could not load labs.");
-        setLabMode("b2c");
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [consultationId, loadPanels, setDraft]);
+  }, [consultationId, preloadLabs]);
 
   const handleLabDraftChange = (next: LabDraft) => {
     const labChanged = next.lab?.id !== draftRef.current.lab?.id;
@@ -162,6 +187,8 @@ const PrescriptionPage: React.FC = () => {
     ? undefined
     : draft.locked
     ? ["Lab order: already sent, unchanged"]
+    : sendDecision.send && sendDecision.notice === "cancel"
+    ? ["The current lab order will be cancelled."]
     : sendDecision.send
     ? [
         draft.lab ? `Lab: ${draft.lab.name}` : "",
@@ -253,6 +280,26 @@ const PrescriptionPage: React.FC = () => {
           );
       console.log("Prescription result:", result);
       // Set success message
+      if (b2c) {
+        const sent = decision.send;
+        setRefreshing(true);
+        setRefreshNote(null);
+        try {
+          await preloadLabs(programRef.current);
+        } catch {
+          if (sent) {
+            const wasEmpty = draft.panelIds.length === 0 && draft.singles.length === 0;
+            const after: LabDraft = result?.labOrderLocked
+              ? { ...draft, locked: true, lockedReason: "This order was already paid or sent to the lab; its tests can no longer be changed." }
+              : draft;
+            setPreloaded(wasEmpty ? null : after);
+            setDraft(after);
+          }
+          setRefreshNote("Could not refresh the lab order; reopen the page before changing it again.");
+        } finally {
+          setRefreshing(false);
+        }
+      }
       if (b2c && result?.labOrderLocked === true && !draft.locked) {
         setSuccessMessage(LOCKED_NOT_KNOWN_MESSAGE);
       } else {
@@ -330,7 +377,7 @@ const PrescriptionPage: React.FC = () => {
 
   // Open the confirmation modal
   const handleOpenConfirmationModal = () => {
-    if (labMode === "loading") return;
+    if (labMode === "loading" || (b2c && (panelsLoading || refreshing))) return;
     const nothingElse =
       selectedDrugs.length === 0 &&
       selectedDiagnosis.length === 0 &&
@@ -412,7 +459,11 @@ const PrescriptionPage: React.FC = () => {
           loading={panelsLoading}
           error={labError}
           search={searchLabCatalog}
+          onRetry={retryPreload}
         />
+      )}
+      {b2c && refreshNote && (
+        <p className="mt-2 text-sm text-amber-700">{refreshNote}</p>
       )}
       {labMode === "legacy" && (
         <>
@@ -450,7 +501,7 @@ const PrescriptionPage: React.FC = () => {
 
       <IssuePrescriptionButton
         onClick={handleOpenConfirmationModal}
-        disabled={labMode === "loading"}
+        disabled={labMode === "loading" || (b2c && (panelsLoading || refreshing))}
       />
 
       {/* New Confirmation Modal */}

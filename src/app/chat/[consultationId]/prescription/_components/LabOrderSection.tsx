@@ -23,6 +23,7 @@ interface LabOrderSectionProps {
   loading: boolean;
   error: string | null;
   search: (labId: number, q: string) => Promise<LabTest[]>;
+  onRetry?: () => void;
 }
 
 const LabOrderSection: React.FC<LabOrderSectionProps> = ({
@@ -33,6 +34,7 @@ const LabOrderSection: React.FC<LabOrderSectionProps> = ({
   loading,
   error,
   search,
+  onRetry,
 }) => {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<LabTest[]>([]);
@@ -107,6 +109,17 @@ const LabOrderSection: React.FC<LabOrderSectionProps> = ({
         ))}
         {labs.length === 0 && <p className="text-sm text-gray-500">No labs available.</p>}
       </div>
+
+      {error && !draft.lab && (
+        <div className="mt-3 flex items-center gap-3">
+          <p className="text-sm text-red-600">{error}</p>
+          {onRetry && (
+            <button type="button" onClick={onRetry} className="px-3 py-1 rounded border text-sm">
+              Retry
+            </button>
+          )}
+        </div>
+      )}
 
       {draft.lab && (
         <div className="mt-4">
